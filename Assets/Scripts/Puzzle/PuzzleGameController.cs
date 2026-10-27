@@ -745,7 +745,7 @@ public sealed class PuzzleGameController : MonoBehaviour
 
     private static void EnsureEventSystem()
     {
-        if (FindFirstObjectByType<EventSystem>() != null) return;
+        if (FindAnyObjectByType<EventSystem>() != null) return;
         var eventSystem = new GameObject("EventSystem", typeof(EventSystem));
 #if ENABLE_INPUT_SYSTEM
         eventSystem.AddComponent<InputSystemUIInputModule>();

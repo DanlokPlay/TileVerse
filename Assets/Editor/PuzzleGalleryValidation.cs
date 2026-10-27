@@ -24,7 +24,7 @@ internal static class PuzzleGalleryValidation
     private static readonly List<string> performance = new();
     private static double playbackRequestedAt;
     private static string firstFrameLabel;
-    private static int preparedTargetId;
+    private static EntityId preparedTargetId;
     private static PuzzleGameController controller;
     private static Camera camera;
     private static RenderTexture captureTarget;
@@ -155,6 +155,7 @@ internal static class PuzzleGalleryValidation
                     var player = Get<VideoPlayer>(Get<PuzzleCompletionVideo>(controller, "completionVideo"), "videoPlayer");
                     Check("Esc settings pause playback", !player.isPlaying && Math.Abs(player.time - pausedVideoTime) < 0.05);
                     var displaySettings = Get<PuzzleSettingsView>(controller, "settingsView");
+                    CheckSettingsLayout(displaySettings);
                     // Let TMP_Dropdown.Start run naturally after the menu is
                     // activated, as it does before a real pointer click.
                     displaySettings.DisplayModeDropdown.Show();
@@ -243,9 +244,9 @@ internal static class PuzzleGalleryValidation
                     if (!warmPlayer.isPrepared) break;
                     Check("Near-completion preparation stays silent and hidden", !warmPlayer.isPlaying && !Get<RawImage>(warm, "overlay").enabled);
                     Check("Prepared video has no polling coroutine", Get<Coroutine>(warm, "loadRoutine") == null);
-                    preparedTargetId = Get<RenderTexture>(warm, "runtimeTexture").GetInstanceID();
+                    preparedTargetId = Get<RenderTexture>(warm, "runtimeTexture").GetEntityId();
                     warm.Prepare(Get<PuzzleMediaEntry>(controller, "activeMedia"));
-                    Check("Repeated preparation reuses the ready player and texture", warmPlayer.isPrepared && Get<RenderTexture>(warm, "runtimeTexture").GetInstanceID() == preparedTargetId);
+                    Check("Repeated preparation reuses the ready player and texture", warmPlayer.isPrepared && Get<RenderTexture>(warm, "runtimeTexture").GetEntityId() == preparedTargetId);
                     Invoke(controller, "OpenSettings");
                     warmPlayer.frameReady += RecordFirstFrame;
                     firstFrameLabel = "Warm fixture";
@@ -254,7 +255,7 @@ internal static class PuzzleGalleryValidation
                     foreach (var piece in remaining) piece.RectTransform.anchoredPosition = piece.CorrectAnchoredPosition;
                     foreach (var piece in remaining) Invoke(controller, "ResolvePlacement", piece.Group);
                     Invoke(controller, "EvaluateCompletion");
-                    Check("Prepared completion preserves menu pause and render target", !warmPlayer.isPlaying && Get<RenderTexture>(warm, "runtimeTexture").GetInstanceID() == preparedTargetId);
+                    Check("Prepared completion preserves menu pause and render target", !warmPlayer.isPlaying && Get<RenderTexture>(warm, "runtimeTexture").GetEntityId() == preparedTargetId);
                     Invoke(controller, "CloseSettings", false);
                     Check("Completed photo is displayed before prepared playback starts", !warmPlayer.isPlaying && !Get<RawImage>(warm, "overlay").enabled && Get<RawImage>(controller, "boardGuideImage").color.a == 1f);
                     stage = 8;
@@ -304,7 +305,7 @@ internal static class PuzzleGalleryValidation
 
     private static void ValidateScene()
     {
-        controller = Object.FindFirstObjectByType<PuzzleGameController>();
+        controller = Object.FindAnyObjectByType<PuzzleGameController>();
         Check("Scene controller exists", controller != null);
         SetCaptureSize(1920, 1080);
         MeasureGeneration();
@@ -376,8 +377,9 @@ internal static class PuzzleGalleryValidation
         frameView.Apply(PuzzleFrameStyle.Default, originalContentSize);
         Canvas.ForceUpdateCanvases();
         Check("No colored frame backing layers", GameObject.Find("Frame Template") == null && GameObject.Find("Inner Shadow") == null && GameObject.Find("Gold Trim") == null && GameObject.Find("Mat") == null && frameView.ContentRoot.GetComponent<Image>() == null);
-        Check("No legacy UI Text in scene", Object.FindObjectsByType<UnityEngine.UI.Text>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length == 0);
+        Check("No legacy UI Text in scene", Object.FindObjectsByType<UnityEngine.UI.Text>(FindObjectsInactive.Include).Length == 0);
         Check("TMP font supports Russian labels", settings.ImageName.font.HasCharacters("НастройкиСтолбцыСтрокиФотоВидеоСвойцветПредосмотрЗакреплятьврамкеЁё", out uint[] _, false, true));
+        Check("Menu punctuation is available without runtime font generation", settings.ImageName.font.HasCharacters("…×−0123456789", out uint[] _, false, false));
         Capture("gameplay-black.png");
         var photo = Get<RawImage>(controller, "boardGuideImage");
         var photoColor = photo.color;
@@ -389,10 +391,11 @@ internal static class PuzzleGalleryValidation
         foreach (var piece in pieces) piece.GetComponent<Image>().enabled = true;
         photo.color = photoColor;
         background.color = Color.black;
-        var firstId = pieces[0].GetInstanceID();
+        var firstId = pieces[0].GetEntityId();
         Invoke(controller, "OpenSettings");
         Check("Settings are larger than the previous revision", settings.Panel.rect.height * settings.Panel.localScale.y > 900f);
         Check("Preview and placement lock default to enabled", settings.PreviewToggle.isOn && settings.LockPlacedToggle.isOn);
+        Check("Enabled preferences show their switch thumbs on the right", SwitchThumb(settings.PreviewToggle).anchoredPosition.x > 0f && SwitchThumb(settings.LockPlacedToggle).anchoredPosition.x > 0f);
         Check("Display modes expose all four requested labels", settings.DisplayModeDropdown != null && settings.DisplayModeDropdown.options.Count == 4 &&
             settings.DisplayModeDropdown.options[0].text == "Полный экран" && settings.DisplayModeDropdown.options[1].text == "Эксклюзивный полный экран" &&
             settings.DisplayModeDropdown.options[2].text == "Оконный на весь экран" && settings.DisplayModeDropdown.options[3].text == "Оконный");
@@ -402,15 +405,17 @@ internal static class PuzzleGalleryValidation
             settings.DisplayModeDropdown.value = index;
             settings.RefreshDisplayMode();
             Check("Display mode " + index + " applies independently of puzzle settings", settings.DisplayModeDropdown.value == index &&
-                pieces[0].GetInstanceID() == firstId && !Get<bool>(controller, "waitingForResetConfirmation"));
+                pieces[0].GetEntityId() == firstId && !Get<bool>(controller, "waitingForResetConfirmation"));
             Check("Display mode " + index + " maps to its Unity mode", PuzzleDisplaySettings.FromUnityMode(PuzzleDisplaySettings.ToUnityMode((PuzzleDisplayMode)index)) == (PuzzleDisplayMode)index);
         }
         settings.DisplayModeDropdown.value = originalDisplay;
         Capture("settings-black.png");
+        Check("Piece count text fits its badge", settings.Count.preferredHeight <= settings.Count.rectTransform.rect.height && !settings.Count.isTextOverflowing);
         settings.PreviewToggle.isOn = false;
-        Check("Preview disables only the photo hint without restarting", photo.color.a == 0f && pieces[0].GetInstanceID() == firstId && settings.Preview.texture != null);
+        Check("Disabled preview updates the visible switch thumb", SwitchThumb(settings.PreviewToggle).anchoredPosition.x < 0f);
+        Check("Preview disables only the photo hint without restarting", photo.color.a == 0f && pieces[0].GetEntityId() == firstId && settings.Preview.texture != null);
         settings.LockPlacedToggle.isOn = false;
-        Check("Placement lock changes live without restarting", !controller.LockPlacedPieces && pieces[0].GetInstanceID() == firstId);
+        Check("Placement lock changes live without restarting", !controller.LockPlacedPieces && pieces[0].GetEntityId() == firstId);
         Invoke(controller, "CloseSettings", false);
         Capture("preview-off.png");
         Invoke(controller, "OpenSettings");
@@ -419,12 +424,12 @@ internal static class PuzzleGalleryValidation
         settings.LockPlacedToggle.isOn = true;
         Check("Preview restores the faint photo hint", photo.color.a > 0f && photo.color.a < 1f);
         settings.PaletteButtons[7].onClick.Invoke();
-        Check("White background applies without reset", GameObject.Find("Background").GetComponent<Image>().color == Color.white && pieces[0].GetInstanceID() == firstId);
+        Check("White background applies without reset", GameObject.Find("Background").GetComponent<Image>().color == Color.white && pieces[0].GetEntityId() == firstId);
         Capture("settings-white.png");
         settings.PaletteButtons[0].onClick.Invoke();
         Check("Black background is exact", GameObject.Find("Background").GetComponent<Image>().color == Color.black);
         settings.PaletteButtons[2].onClick.Invoke();
-        Check("Palette applies live without resetting pieces", GameObject.Find("Background").GetComponent<Image>().color == settings.PaletteColors[2] && pieces[0].GetInstanceID() == firstId);
+        Check("Palette applies live without resetting pieces", GameObject.Find("Background").GetComponent<Image>().color == settings.PaletteColors[2] && pieces[0].GetEntityId() == firstId);
         settings.CustomColorButton.onClick.Invoke();
         Check("Custom color picker opens", settings.ColorPicker.IsOpen);
         var closeLabel = settings.ColorPicker.CloseButton.GetComponentInChildren<TMP_Text>();
@@ -444,17 +449,18 @@ internal static class PuzzleGalleryValidation
         settings.PaletteButtons[0].onClick.Invoke();
         settings.TilesButton.onClick.Invoke();
         Invoke(controller, "CloseSettings", false);
-        Check("Closing settings discards pending form", Get<PuzzlePieceMode>(controller, "activePieceMode") == PuzzlePieceMode.Classic && pieces[0].GetInstanceID() == firstId);
+        Check("Closing settings discards pending form", Get<PuzzlePieceMode>(controller, "activePieceMode") == PuzzlePieceMode.Classic && pieces[0].GetEntityId() == firstId);
         Invoke(controller, "OpenSettings");
         settings.TilesButton.onClick.Invoke();
         settings.ApplyButton.onClick.Invoke();
         Check("Form change requests restart", settings.Confirmation.activeSelf);
+        Capture("reset-confirmation.png");
         settings.CancelButton.onClick.Invoke();
-        Check("Restart cancellation preserves puzzle", pieces[0].GetInstanceID() == firstId);
+        Check("Restart cancellation preserves puzzle", pieces[0].GetEntityId() == firstId);
         settings.PieceSizeDropdown.value = (int)PuzzlePieceSizeMode.Original;
         settings.ApplyButton.onClick.Invoke();
         settings.ConfirmButton.onClick.Invoke();
-        Check("Confirmed form change creates tiles", Get<PuzzlePieceMode>(controller, "activePieceMode") == PuzzlePieceMode.Tiles && pieces[0].GetInstanceID() != firstId);
+        Check("Confirmed form change creates tiles", Get<PuzzlePieceMode>(controller, "activePieceMode") == PuzzlePieceMode.Tiles && pieces[0].GetEntityId() != firstId);
         Check("A new puzzle retains original piece size preference", controller.PieceSizeMode == PuzzlePieceSizeMode.Original &&
             pieces.TrueForAll(piece => piece.RectTransform.localScale == Vector3.one));
         settings.PieceSizeDropdown.value = (int)PuzzlePieceSizeMode.Dynamic;
@@ -798,12 +804,12 @@ internal static class PuzzleGalleryValidation
             settings.PieceSizeDropdown.options[1].text == "Оригинальные (1:1)");
         Check("Dynamic piece sizing remains the startup default", controller.PieceSizeMode == PuzzlePieceSizeMode.Dynamic);
         var pieces = Get<List<PuzzlePieceView>>(controller, "activePieces");
-        var instance = sample.GetInstanceID();
+        var instance = sample.GetEntityId();
         var position = sample.RectTransform.anchoredPosition;
         var scale = sample.RectTransform.localScale;
         settings.PieceSizeDropdown.value = (int)PuzzlePieceSizeMode.Original;
         Check("Original sizes apply live without recreating or repositioning pieces", controller.PieceSizeMode == PuzzlePieceSizeMode.Original &&
-            sample.GetInstanceID() == instance && sample.RectTransform.anchoredPosition == position &&
+            sample.GetEntityId() == instance && sample.RectTransform.anchoredPosition == position &&
             pieces.TrueForAll(piece => piece.RectTransform.localScale == Vector3.one));
         var expectedSize = sample.SourcePixelSize * Get<PuzzleLayoutMetrics>(controller, "currentLayout").UiScale;
         Check("Original piece dimensions match the assembled picture", (sample.RectTransform.rect.size - expectedSize).sqrMagnitude < 0.01f);
@@ -823,7 +829,7 @@ internal static class PuzzleGalleryValidation
         settings.PieceSizeDropdown.value = (int)PuzzlePieceSizeMode.Dynamic;
         Invoke(controller, "CloseSettings", false);
         Check("Returning to dynamic sizing restores loose-piece scale without reset", controller.PieceSizeMode == PuzzlePieceSizeMode.Dynamic &&
-            sample.GetInstanceID() == instance && sample.RectTransform.localScale == scale && sample.RectTransform.anchoredPosition == position);
+            sample.GetEntityId() == instance && sample.RectTransform.localScale == scale && sample.RectTransform.anchoredPosition == position);
     }
 
     private static float VisibleArtworkFraction(PuzzlePieceGroup group, Rect bounds, Vector2 offset)
@@ -912,6 +918,41 @@ internal static class PuzzleGalleryValidation
         Check("Board content remains positive", frame.rect.width > 0f && frame.rect.height > 0f);
     }
 
+    private static RectTransform SwitchThumb(Toggle toggle) =>
+        (RectTransform)toggle.targetGraphic.transform.Find("Thumb");
+
+    private static void CheckSettingsLayout(PuzzleSettingsView settings)
+    {
+        var sizes = new[] { new Vector2Int(1920, 1080), new Vector2Int(1280, 720), new Vector2Int(800, 1000) };
+        try
+        {
+            foreach (var size in sizes)
+            {
+                SetCaptureSize(size.x, size.y);
+                settings.Fit();
+                Canvas.ForceUpdateCanvases();
+                var root = (RectTransform)settings.Canvas.transform;
+                var scaled = Vector2.Scale(settings.Panel.rect.size, settings.Panel.localScale);
+                Check("Settings stay inside viewport " + size, scaled.x <= root.rect.width - 39f && scaled.y <= root.rect.height - 39f);
+                var inside = true;
+                var corners = new Vector3[4];
+                foreach (var control in settings.Panel.GetComponentsInChildren<Selectable>())
+                {
+                    ((RectTransform)control.transform).GetWorldCorners(corners);
+                    foreach (var corner in corners)
+                    {
+                        var point = settings.Panel.InverseTransformPoint(corner);
+                        var bounds = settings.Panel.rect;
+                        inside &= point.x >= bounds.xMin - 1f && point.x <= bounds.xMax + 1f && point.y >= bounds.yMin - 1f && point.y <= bounds.yMax + 1f;
+                    }
+                }
+                Check("All settings controls remain reachable at " + size, inside);
+                Capture("settings-" + size.x + "x" + size.y + ".png");
+            }
+        }
+        finally { SetCaptureSize(1920, 1080); settings.Fit(); }
+    }
+
     private static void SetCaptureSize(int width, int height)
     {
         if (camera == null)
@@ -929,14 +970,16 @@ internal static class PuzzleGalleryValidation
         captureTarget = new RenderTexture(width, height, 24);
         captureTarget.Create();
         camera.targetTexture = captureTarget;
-        foreach (var canvas in Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+        foreach (var canvas in Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include))
         {
             var scaler = canvas.GetComponent<CanvasScaler>();
             if (scaler != null) scaler.enabled = false;
             canvas.renderMode = RenderMode.ScreenSpaceCamera;
             canvas.worldCamera = camera;
             canvas.planeDistance = 1f;
-            canvas.scaleFactor = Mathf.Min(width / 1920f, height / 1080f);
+            var match = scaler != null ? scaler.matchWidthOrHeight : 0.5f;
+            var reference = scaler != null ? scaler.referenceResolution : new Vector2(1920f, 1080f);
+            canvas.scaleFactor = Mathf.Pow(2f, Mathf.Lerp(Mathf.Log(width / reference.x, 2f), Mathf.Log(height / reference.y, 2f), match));
         }
         Canvas.ForceUpdateCanvases();
         Invoke(controller, "RefreshResponsiveLayout");

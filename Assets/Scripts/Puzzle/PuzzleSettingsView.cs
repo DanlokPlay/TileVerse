@@ -6,7 +6,12 @@ using UnityEngine.UI;
 
 public sealed class PuzzleSettingsView : MonoBehaviour
 {
-    public const float DefaultMenuScale = 1.4f;
+    public const float DefaultMenuScale = 1.2f;
+    public static readonly Color PanelColor = new(0.078f, 0.086f, 0.102f);
+    public static readonly Color SurfaceColor = new(0.16f, 0.18f, 0.21f);
+    public static readonly Color AccentColor = new(0.86f, 0.72f, 0.49f);
+    public static readonly Color TextColor = new(0.94f, 0.95f, 0.97f);
+    public static readonly Color MutedColor = new(0.62f, 0.66f, 0.72f);
     [SerializeField, Range(1f, 1.5f)] private float menuScale = DefaultMenuScale;
 
     public Canvas Canvas;
@@ -45,8 +50,6 @@ public sealed class PuzzleSettingsView : MonoBehaviour
     public TMP_Text ColorHex;
     public PuzzleColorPicker ColorPicker;
 
-    private static readonly Color Accent = new(0.83f, 0.69f, 0.46f);
-    private static readonly Color Surface = new(0.20f, 0.22f, 0.25f);
     private PuzzlePieceMode mode;
     private Color background;
     private Action<Color> backgroundChanged;
@@ -120,6 +123,8 @@ public sealed class PuzzleSettingsView : MonoBehaviour
     {
         PreviewToggle.SetIsOnWithoutNotify(preview);
         LockPlacedToggle.SetIsOnWithoutNotify(lockPlaced);
+        PreviewToggle.GetComponent<PuzzleToggleStyle>()?.Refresh();
+        LockPlacedToggle.GetComponent<PuzzleToggleStyle>()?.Refresh();
         SetPieceSizeMode(sizeMode);
         RefreshDisplayMode();
     }
@@ -203,8 +208,9 @@ public sealed class PuzzleSettingsView : MonoBehaviour
         Canvas.ForceUpdateCanvases();
         var available = ((RectTransform)Canvas.transform).rect.size - Vector2.one * 40f;
         FitPanel(Panel, available, menuScale);
-        FitPanel(ConfirmationPanel, available, menuScale);
-        FitPanel(ColorPicker.Panel, available, menuScale);
+        var dialogScale = Mathf.Min(1.5f, menuScale + 0.15f);
+        FitPanel(ConfirmationPanel, available, dialogScale);
+        FitPanel(ColorPicker.Panel, available, dialogScale);
     }
 
     private static void FitPanel(RectTransform panel, Vector2 available, float preferredScale)
@@ -236,7 +242,7 @@ public sealed class PuzzleSettingsView : MonoBehaviour
 
     private static void StyleChoice(Button button, bool selected)
     {
-        button.targetGraphic.color = selected ? Accent : Surface;
+        button.targetGraphic.color = selected ? AccentColor : SurfaceColor;
         button.GetComponentInChildren<TMP_Text>().color = selected ? new Color(0.12f, 0.10f, 0.07f) : Color.white;
     }
 }
