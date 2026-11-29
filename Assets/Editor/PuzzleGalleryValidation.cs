@@ -156,10 +156,14 @@ internal static class PuzzleGalleryValidation
                     Check("Esc settings pause playback", !player.isPlaying && Math.Abs(player.time - pausedVideoTime) < 0.05);
                     var displaySettings = Get<PuzzleSettingsView>(controller, "settingsView");
                     CheckSettingsLayout(displaySettings);
-                    // Let TMP_Dropdown.Start run naturally after the menu is
-                    // activated, as it does before a real pointer click.
-                    displaySettings.DisplayModeDropdown.Show();
-                    Check("Display dropdown opens inside the settings canvas", displaySettings.DisplayModeDropdown.IsExpanded);
+                    SelectSettingsTab(displaySettings, "Display Tab");
+                    stage = 14;
+                    nextUpdate = EditorApplication.timeSinceStartup + 0.2;
+                    break;
+                case 14:
+                    var windowSettings = Get<PuzzleSettingsView>(controller, "settingsView");
+                    windowSettings.DisplayModeDropdown.Show();
+                    Check("Display dropdown opens inside the settings canvas", windowSettings.DisplayModeDropdown.IsExpanded);
                     stage = 12;
                     nextUpdate = EditorApplication.timeSinceStartup + 0.2;
                     break;
@@ -167,6 +171,7 @@ internal static class PuzzleGalleryValidation
                     Capture("display-modes.png");
                     var expandedSettings = Get<PuzzleSettingsView>(controller, "settingsView");
                     Check("Escape closes the display list before the menu", expandedSettings.CloseTransient() && expandedSettings.Canvas.gameObject.activeSelf);
+                    SelectSettingsTab(expandedSettings, "Puzzle Tab");
                     expandedSettings.PieceSizeDropdown.Show();
                     Check("Piece size dropdown opens inside the settings canvas", expandedSettings.PieceSizeDropdown.IsExpanded);
                     stage = 13;
@@ -359,6 +364,7 @@ internal static class PuzzleGalleryValidation
         sample.RectTransform.anchoredPosition = loosePosition;
         sample.Group.SetHighlighted(false);
         Invoke(controller, "ApplyGroupRestingScale", sample.Group);
+        CheckFastPickup(sample, grabbed);
         CheckLoosePieceEdgeDragging(pieces);
         CheckEdgeRecoveryThreshold(pieces[0], "Single piece");
         CheckPieceSizePreference(settings, pieces[0]);
@@ -393,7 +399,11 @@ internal static class PuzzleGalleryValidation
         background.color = Color.black;
         var firstId = pieces[0].GetEntityId();
         Invoke(controller, "OpenSettings");
-        Check("Settings are larger than the previous revision", settings.Panel.rect.height * settings.Panel.localScale.y > 900f);
+        if (HandTrackingController.Supported)
+        {
+            Check("Settings fit in a compact panel", settings.Panel.rect.height <= 720f);
+            CheckCursorAlignment();
+        }
         Check("Preview and placement lock default to enabled", settings.PreviewToggle.isOn && settings.LockPlacedToggle.isOn);
         Check("Enabled preferences show their switch thumbs on the right", SwitchThumb(settings.PreviewToggle).anchoredPosition.x > 0f && SwitchThumb(settings.LockPlacedToggle).anchoredPosition.x > 0f);
         Check("Display modes expose all four requested labels", settings.DisplayModeDropdown != null && settings.DisplayModeDropdown.options.Count == 4 &&
@@ -423,8 +433,17 @@ internal static class PuzzleGalleryValidation
         settings.PreviewToggle.isOn = true;
         settings.LockPlacedToggle.isOn = true;
         Check("Preview restores the faint photo hint", photo.color.a > 0f && photo.color.a < 1f);
+        SelectSettingsTab(settings, "Display Tab");
         settings.PaletteButtons[7].onClick.Invoke();
         Check("White background applies without reset", GameObject.Find("Background").GetComponent<Image>().color == Color.white && pieces[0].GetEntityId() == firstId);
+        if (HandTrackingController.Supported)
+        {
+            Check("Display tab previews the selected background", GameObject.Find("Background Color Preview").GetComponent<Image>().color == Color.white);
+            var backgroundPhoto = GameObject.Find("Background Preview Photo").GetComponent<RawImage>();
+            Check("Screen preview uses the selected photo without stretching", backgroundPhoto.texture == settings.Preview.texture &&
+                Mathf.Abs(backgroundPhoto.rectTransform.rect.width / backgroundPhoto.rectTransform.rect.height -
+                    (float)backgroundPhoto.texture.width / backgroundPhoto.texture.height) < .001f);
+        }
         Capture("settings-white.png");
         settings.PaletteButtons[0].onClick.Invoke();
         Check("Black background is exact", GameObject.Find("Background").GetComponent<Image>().color == Color.black);
@@ -447,6 +466,7 @@ internal static class PuzzleGalleryValidation
         Capture("color-picker.png");
         Check("Esc closes picker before settings", settings.CloseTransient() && !settings.ColorPicker.IsOpen && settings.Canvas.gameObject.activeSelf);
         settings.PaletteButtons[0].onClick.Invoke();
+        SelectSettingsTab(settings, "Puzzle Tab");
         settings.TilesButton.onClick.Invoke();
         Invoke(controller, "CloseSettings", false);
         Check("Closing settings discards pending form", Get<PuzzlePieceMode>(controller, "activePieceMode") == PuzzlePieceMode.Classic && pieces[0].GetEntityId() == firstId);
@@ -719,6 +739,40 @@ internal static class PuzzleGalleryValidation
         }
     }
 
+    private static void CheckFastPickup(PuzzlePieceView piece, Vector2 grab)
+    {
+        var layer = Get<RectTransform>(controller, "piecesLayer");
+        var original = piece.RectTransform.anchoredPosition;
+        try
+        {
+            controller.BeginHover(piece);
+            var pointer = PiecePointer(piece, grab);
+            pointer.pressPosition = pointer.position;
+            ExecuteEvents.Execute(piece.gameObject, pointer, ExecuteEvents.initializePotentialDrag);
+            controller.EndHover(piece);
+
+            var target = layer.rect.center + Vector2.right * (layer.rect.width * .32f);
+            pointer.position = RectTransformUtility.WorldToScreenPoint(camera, layer.TransformPoint(target));
+            Check("Rapid drag crosses the original piece boundary before beginning",
+                !RectTransformUtility.RectangleContainsScreenPoint(piece.RectTransform, pointer.position, camera));
+            ExecuteEvents.Execute(piece.gameObject, pointer, ExecuteEvents.beginDragHandler);
+            var held = RectTransformUtility.WorldToScreenPoint(camera, piece.RectTransform.TransformPoint(grab));
+            Check("Rapid drag carries the original press point even when hover changes scale", (held - pointer.position).sqrMagnitude < .25f);
+
+            var beforeRelease = piece.RectTransform.anchoredPosition;
+            var releaseDelta = Vector2.up * (layer.rect.height * .08f);
+            pointer.position = RectTransformUtility.WorldToScreenPoint(camera, layer.TransformPoint(target + releaseDelta));
+            ExecuteEvents.Execute(piece.gameObject, pointer, ExecuteEvents.endDragHandler);
+            Check("Release includes movement batched with button-up", (piece.RectTransform.anchoredPosition - beforeRelease - releaseDelta).sqrMagnitude < .25f);
+        }
+        finally
+        {
+            Invoke(controller, "CancelDrag");
+            piece.RectTransform.anchoredPosition = original;
+            Invoke(controller, "ApplyGroupRestingScale", piece.Group);
+        }
+    }
+
     private static bool GroupIntersectsCanvas(PuzzlePieceGroup group, RectTransform layer)
     {
         foreach (var member in group.Members)
@@ -948,9 +1002,113 @@ internal static class PuzzleGalleryValidation
                 }
                 Check("All settings controls remain reachable at " + size, inside);
                 Capture("settings-" + size.x + "x" + size.y + ".png");
+                if (settings.Panel.Find("Hand Tracking Tab")?.GetComponent<Button>() is Button handTab)
+                {
+                    SelectSettingsTab(settings, "Display Tab");
+                    Canvas.ForceUpdateCanvases();
+                    Check("Screen settings show the display and color controls at " + size,
+                        settings.DisplayModeDropdown.gameObject.activeInHierarchy &&
+                        settings.CustomColorButton.gameObject.activeInHierarchy &&
+                        !settings.ApplyButton.gameObject.activeInHierarchy);
+                    Capture("screen-settings-" + size.x + "x" + size.y + ".png");
+                    handTab.onClick.Invoke();
+                    Canvas.ForceUpdateCanvases();
+                    CheckHandSettingsLayout(settings, size);
+                    Capture("hand-settings-" + size.x + "x" + size.y + ".png");
+                    CheckCameraSettingsLayout(settings, size);
+                    Capture("camera-settings-" + size.x + "x" + size.y + ".png");
+                    Check("Esc returns from camera settings to hand settings", settings.CloseTransient() &&
+                        settings.Panel.Find("Hand Tracking Tab Content").gameObject.activeInHierarchy);
+                    settings.Panel.Find("Puzzle Tab").GetComponent<Button>().onClick.Invoke();
+                    Canvas.ForceUpdateCanvases();
+                }
             }
         }
         finally { SetCaptureSize(1920, 1080); settings.Fit(); }
+    }
+
+    private static void SelectSettingsTab(PuzzleSettingsView settings, string name) =>
+        settings.Panel.Find(name)?.GetComponent<Button>().onClick.Invoke();
+
+    private static void CheckCursorAlignment()
+    {
+        var assembly = typeof(HandTrackingController).Assembly;
+        var viewType = assembly.GetType("HandCursorView");
+        var iconType = assembly.GetType("HandCursorIcon");
+        var cursor = Activator.CreateInstance(viewType);
+        var show = viewType.GetMethod("Show");
+        var point = new Vector2(380, 420);
+        var icon = Get<Image>(cursor, "icon");
+        try
+        {
+            show.Invoke(cursor, new[] { (object)point, false, Enum.Parse(iconType, "Arrow") });
+            Check("Ordinary mode uses the Windows cursor resource", icon.sprite.name == "Windows Arrow");
+            Check("Windows arrow hotspot aligns with the input position", (Vector2)icon.rectTransform.position == point);
+            foreach (var gesture in new[] { "Hover", "Pinch", "Grab", "Click", "DoubleClick", "ScrollUp", "ScrollDown" })
+            {
+                show.Invoke(cursor, new[] { (object)point, true, Enum.Parse(iconType, gesture) });
+                Check(gesture + " aligns its visible hotspot with the input position",
+                    (Vector2)icon.rectTransform.position == point &&
+                    Vector2.Distance(icon.rectTransform.pivot, icon.sprite.pivot / icon.sprite.rect.size) < 0.001f);
+            }
+            var pinch = Resources.Load<Sprite>("HandCursor/Pinch");
+            Check("Pinch hotspot is authored at the contact in the illustration",
+                Vector2.Distance(pinch.pivot / pinch.rect.size, new Vector2(26f / 96f, 1f - 28f / 96f)) < 0.002f);
+            Check("Gesture pointer renders a single graphic", icon.transform.parent.GetComponentsInChildren<Image>().Length == 1);
+            Object.DestroyImmediate(icon.canvas.gameObject);
+            viewType.GetMethod("Hide").Invoke(cursor, null);
+            Check("Cursor cleanup tolerates Unity destroying its canvas first", true);
+        }
+        finally
+        {
+            viewType.GetMethod("Hide").Invoke(cursor, null);
+            viewType.GetMethod("Destroy").Invoke(cursor, null);
+        }
+    }
+
+    private static void CheckHandSettingsLayout(PuzzleSettingsView settings, Vector2Int size)
+    {
+        var tab = settings.Panel.Find("Hand Tracking Tab Content");
+        Check("Hand settings occupy their own tab at " + size,
+            tab.gameObject.activeInHierarchy && !settings.ApplyButton.gameObject.activeInHierarchy);
+        var corners = new Vector3[4];
+        var panelBounds = settings.Panel.rect;
+        foreach (var item in tab.GetComponentsInChildren<Selectable>())
+        {
+            ((RectTransform)item.transform).GetWorldCorners(corners);
+            foreach (var corner in corners)
+                if (!panelBounds.Contains((Vector2)settings.Panel.InverseTransformPoint(corner)))
+                    throw new InvalidOperationException(item.name + " lies outside hand settings at " + size);
+        }
+        Check("Hand settings remain reachable at " + size, true);
+        var guide = tab.Find("Gesture Guide");
+        var images = guide.GetComponentsInChildren<Image>();
+        Check("Gesture guide loads all eight sprites", images.Length == 9 &&
+            Array.TrueForAll(images, image => image.sprite != null));
+        Check("Hand settings keep gesture feedback inside the settings tab", tab.Find("Hand Tracking Diagnostics/Gesture Status") != null);
+    }
+
+    private static void CheckCameraSettingsLayout(PuzzleSettingsView settings, Vector2Int size)
+    {
+        settings.Panel.Find("Hand Tracking Tab Content/Hand Tracking Preferences/Open Camera Settings")
+            .GetComponent<Button>().onClick.Invoke();
+        Canvas.ForceUpdateCanvases();
+        var tab = settings.Panel.Find("Camera Tab Content");
+        var capture = tab.Find("Camera Capture");
+        var tracking = controller.GetComponent<HandTrackingController>();
+        Check("Camera settings have resolution, FPS and a preview at " + size,
+            tab.gameObject.activeInHierarchy && capture.Find("Camera Resolution").gameObject.activeInHierarchy &&
+            capture.Find("Camera Frame Rate").gameObject.activeInHierarchy && tab.GetComponentInChildren<RawImage>() != null &&
+            capture.Find("Android Camera Facing").gameObject.activeSelf == (tracking.CameraId == "phone"));
+        var corners = new Vector3[4];
+        foreach (var control in tab.GetComponentsInChildren<Selectable>())
+        {
+            ((RectTransform)control.transform).GetWorldCorners(corners);
+            foreach (var corner in corners)
+                if (!settings.Panel.rect.Contains((Vector2)settings.Panel.InverseTransformPoint(corner)))
+                    throw new InvalidOperationException(control.name + " lies outside camera settings at " + size);
+        }
+        Check("Camera controls remain reachable at " + size, true);
     }
 
     private static void SetCaptureSize(int width, int height)

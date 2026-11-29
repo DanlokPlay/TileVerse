@@ -1,9 +1,12 @@
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
-public sealed class PuzzlePieceView : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler, IPointerEnterHandler, IPointerExitHandler
+public sealed class PuzzlePieceView : MonoBehaviour, IInitializePotentialDragHandler, IBeginDragHandler, IDragHandler, IEndDragHandler, IPointerEnterHandler, IPointerExitHandler
 {
+    private readonly ConditionalWeakTable<PointerEventData, Dictionary<PointerEventData.InputButton, Vector2>> pressGrips = new();
     private PuzzleGameController controller;
     private Outline outline;
     private Image image;
@@ -87,9 +90,22 @@ public sealed class PuzzlePieceView : MonoBehaviour, IBeginDragHandler, IDragHan
         return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
     }
 
+    public void OnInitializePotentialDrag(PointerEventData eventData)
+    {
+        // The pointer can leave the artwork and clear its hover scale before Unity starts dragging.
+        var grips = pressGrips.GetValue(eventData, _ => new Dictionary<PointerEventData.InputButton, Vector2>());
+        grips.Remove(eventData.button);
+        if (RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                RectTransform, eventData.pressPosition, eventData.pressEventCamera, out var point))
+            grips[eventData.button] = point;
+    }
+
     public void OnBeginDrag(PointerEventData eventData)
     {
-        controller.BeginDrag(this, eventData);
+        Vector2? grip = null;
+        if (pressGrips.TryGetValue(eventData, out var grips) && grips.Remove(eventData.button, out var point))
+            grip = point;
+        controller.BeginDrag(this, eventData, grip);
     }
 
     public void OnDrag(PointerEventData eventData)
@@ -99,7 +115,7 @@ public sealed class PuzzlePieceView : MonoBehaviour, IBeginDragHandler, IDragHan
 
     public void OnEndDrag(PointerEventData eventData)
     {
-        controller.EndDrag(this);
+        controller.EndDrag(this, eventData);
     }
 
     public void OnPointerEnter(PointerEventData eventData)

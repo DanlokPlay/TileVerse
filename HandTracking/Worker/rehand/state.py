@@ -1,0 +1,51 @@
+from dataclasses import dataclass
+from enum import Enum
+from typing import Optional
+
+class StartupStage(str, Enum):
+    STARTING = "Запуск приложения"
+    CAMERA = "Подключаем камеру"
+    FIRST_FRAME = "Получаем первый кадр"
+    RESOLUTION = "Проверяем частоту и задержку"
+    MODELS = "Запускаем распознавание руки"
+    READY = "Готово"
+    ERROR = "Ошибка запуска"
+
+
+@dataclass
+class CameraStatus:
+    stage: StartupStage = StartupStage.STARTING
+    ready: bool = False
+    error: Optional[str] = None
+    width: int = 0
+    height: int = 0
+    fps: float = 0.0
+    used_cached_profile: bool = False
+    device_id: str = ""
+    device_name: str = ""
+    backend: int = 0
+    warning: Optional[str] = None
+    last_frame_sequence: int = 0
+    last_frame_at: float = 0.0
+
+
+@dataclass
+class HandControlState:
+    enabled: bool = True
+    mouse_pressed: bool = False
+    current_gesture: str = "Поднимите руку"
+    gesture_detail: str = "Рука не обнаружена"
+    gesture_color: tuple[int, int, int] = (255, 177, 131)
+    v_progress: float = 0.0
+    hand_confidence: float = 0.0
+    hand_visible: bool = False
+    edge_warning: bool = False
+    gesture_warning: bool = False
+    selected_handedness: str = ""
+    last_action_at: float = 0.0
+    tracking_state: str = "LOST"
+    session_id: int = 0
+    cursor_x: int = 0
+    cursor_y: int = 0
+    flow_quality: float = 0.0
+    release_pulse: float = 0.0

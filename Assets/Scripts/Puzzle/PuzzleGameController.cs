@@ -54,6 +54,7 @@ public sealed class PuzzleGameController : MonoBehaviour
     private PuzzlePieceGroup draggingGroup;
     private PuzzlePieceGroup hoveredGroup;
     private PuzzlePieceView draggedPiece;
+    private int dragPointerId;
     private Vector2 dragGrabPoint;
     private PuzzleLayoutMetrics currentLayout;
     private int activeColumns = 4;
@@ -79,10 +80,12 @@ public sealed class PuzzleGameController : MonoBehaviour
         EnsureEventSystem();
         EnsureMediaEntries();
         WireUi();
+        if (settingsView != null && HandTrackingController.Supported)
+            settingsView.BindHandTracking(gameObject.AddComponent<HandTrackingController>());
         activeMedia ??= mediaEntries.Count > 0 ? mediaEntries[0].Copy() : null;
         if (settingsView != null)
         {
-            settingsView.Canvas.gameObject.SetActive(false);
+            settingsView.SetVisible(false);
             settingsView.ShowConfirmation(false);
         }
         themeView?.Apply(backgroundColor);
@@ -175,14 +178,22 @@ public sealed class PuzzleGameController : MonoBehaviour
         selectedTexture.Apply(false, true);
     }
 
-    public void BeginDrag(PuzzlePieceView piece, PointerEventData eventData)
+    public void BeginDrag(PuzzlePieceView piece, PointerEventData eventData, Vector2? pressGrip = null)
     {
-        if (settingsOpen || puzzleCompleted || piece?.Group == null || piecesLayer == null || (lockPlacedPieces && piece.Group.IsPlaced)) return;
+        if (settingsOpen || puzzleCompleted || draggingGroup != null || piece?.Group == null ||
+            piecesLayer == null || (lockPlacedPieces && piece.Group.IsPlaced)) return;
         if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(piecesLayer, eventData.position, eventData.pressEventCamera, out var point)) return;
-        var grabbedPoint = piece.RectTransform.InverseTransformPoint(piecesLayer.TransformPoint(point));
+        if (!pressGrip.HasValue)
+        {
+            var press = eventData.pointerPressRaycast.isValid ? eventData.pressPosition : eventData.position;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(piece.RectTransform, press, eventData.pressEventCamera, out var local)) return;
+            pressGrip = local;
+        }
+        var grabbedPoint = pressGrip.Value;
         ClearHover();
         draggingGroup = piece.Group;
         draggedPiece = piece;
+        dragPointerId = eventData.pointerId;
         dragGrabPoint = grabbedPoint;
         draggingGroup.SetPlaced(false);
         SetGroupScale(draggingGroup, FullPieceScale);
@@ -193,14 +204,16 @@ public sealed class PuzzleGameController : MonoBehaviour
 
     public void Drag(PuzzlePieceView piece, PointerEventData eventData)
     {
-        if (draggingGroup == null || draggedPiece == null || piece == null || piece.Group != draggingGroup) return;
+        if (draggingGroup == null || draggedPiece != piece || eventData.pointerId != dragPointerId) return;
         if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(piecesLayer, eventData.position, eventData.pressEventCamera, out var point)) return;
         draggingGroup.MoveBy(point - ConvertLocalPoint(draggedPiece.RectTransform, piecesLayer, dragGrabPoint));
     }
 
-    public void EndDrag(PuzzlePieceView piece)
+    public void EndDrag(PuzzlePieceView piece, PointerEventData eventData = null)
     {
-        if (draggingGroup == null || piece == null || piece.Group != draggingGroup) { draggingGroup = null; draggedPiece = null; return; }
+        if (draggingGroup == null || draggedPiece != piece ||
+            (eventData != null && eventData.pointerId != dragPointerId)) return;
+        if (eventData != null) Drag(piece, eventData);
         var group = draggingGroup;
         draggingGroup = null;
         draggedPiece = null;
@@ -210,6 +223,21 @@ public sealed class PuzzleGameController : MonoBehaviour
         resolved.SetHighlighted(false);
         if (!resolved.IsPlaced) KeepGroupOnScreen(resolved);
         EvaluateCompletion();
+    }
+
+    public void CancelPointer(int pointerId)
+    {
+        if (draggingGroup != null && dragPointerId == pointerId) CancelDrag();
+    }
+
+    private void CancelDrag()
+    {
+        if (draggingGroup == null) return;
+        ApplyGroupRestingScale(draggingGroup);
+        draggingGroup.SetHighlighted(false);
+        KeepGroupOnScreen(draggingGroup);
+        draggingGroup = null;
+        draggedPiece = null;
     }
 
     public void BeginHover(PuzzlePieceView piece)
@@ -332,17 +360,10 @@ public sealed class PuzzleGameController : MonoBehaviour
         settingsOpen = true;
         pendingMedia = activeMedia != null ? activeMedia.Copy() : mediaEntries[0].Copy();
         pendingPieceMode = activePieceMode;
-        if (draggingGroup != null)
-        {
-            ApplyGroupRestingScale(draggingGroup);
-            draggingGroup.SetHighlighted(false);
-            KeepGroupOnScreen(draggingGroup);
-        }
+        CancelDrag();
         foreach (var group in activeGroups) group.SetHighlighted(false);
-        draggingGroup = null;
-        draggedPiece = null;
         completionVideo?.SetPaused(true);
-        settingsView.Canvas.gameObject.SetActive(true);
+        settingsView.SetVisible(true);
         settingsView.SetPending(activeColumns, activeRows, pendingPieceMode, backgroundColor);
         settingsView.SetGameplayPreferences(previewEnabled, lockPlacedPieces, pieceSizeMode);
         settingsView.Fit();
@@ -357,7 +378,7 @@ public sealed class PuzzleGameController : MonoBehaviour
         {
             settingsView.CloseTransient();
             settingsView.ShowConfirmation(false);
-            settingsView.Canvas.gameObject.SetActive(false);
+            settingsView.SetVisible(false);
         }
         completionVideo?.SetPaused(false);
     }

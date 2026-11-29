@@ -55,12 +55,22 @@ public sealed class PuzzleSettingsView : MonoBehaviour
     private Action<Color> backgroundChanged;
     private bool bound;
     private PuzzleDisplaySettings displaySettings;
+    private PuzzleHandSettings handSettings;
     public static readonly string[] PieceSizeLabels = { "Динамические", "Оригинальные (1:1)" };
 
     public int Columns => ReadGrid(ColumnsInput);
     public int Rows => ReadGrid(RowsInput);
 
     public void ConfigureScale(float scale) => menuScale = Mathf.Clamp(scale, 1f, 1.5f);
+
+    public void BindHandTracking(HandTrackingController controller) =>
+        handSettings = new PuzzleHandSettings(this, controller);
+
+    public void SetVisible(bool visible)
+    {
+        Canvas.gameObject.SetActive(visible);
+        handSettings?.SetMenuVisible(visible);
+    }
 
     public void Bind(Action photo, Action video, Action apply, Action close, Action confirm,
         Action cancel, Action<PuzzlePieceMode> formChanged, Action<Color> colorChanged,
@@ -147,6 +157,7 @@ public sealed class PuzzleSettingsView : MonoBehaviour
             !string.IsNullOrWhiteSpace(media?.CustomVideoPath) ? Path.GetFileName(media.CustomVideoPath) : "выбрать";
         VideoName.text = "Видео: " + videoName;
         Preview.texture = media?.Image;
+        handSettings?.SetPicturePreview(Preview.texture);
         Preview.enabled = Preview.texture != null;
         if (!Preview.enabled) return;
         var area = ((RectTransform)Preview.transform.parent).rect.size;
@@ -164,6 +175,7 @@ public sealed class PuzzleSettingsView : MonoBehaviour
     public void SetBackground(Color color)
     {
         background = color;
+        handSettings?.SetBackgroundPreview(color);
         ColorSample.color = color;
         ColorHex.text = "#" + ColorUtility.ToHtmlStringRGB(color);
         for (var i = 0; i < PaletteMarkers.Length; i++)
@@ -188,6 +200,7 @@ public sealed class PuzzleSettingsView : MonoBehaviour
 
     public bool CloseTransient()
     {
+        if (handSettings?.CloseTransient() == true) return true;
         if (PieceSizeDropdown != null && PieceSizeDropdown.IsExpanded)
         {
             PieceSizeDropdown.Hide();

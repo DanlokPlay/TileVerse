@@ -298,7 +298,7 @@ internal static class PuzzleSceneInstaller
         var button = Button(name, parent, value, Surface);
         var label = button.GetComponentInChildren<TMP_Text>();
         PadLabel(label, TextAlignmentOptions.MidlineLeft, 18f);
-        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.overflowMode = TextOverflowModes.Truncate;
         label.rectTransform.offsetMax = new Vector2(-50f, -8f);
         var more = Text("Browse", button.transform, "…", 24f);
         more.color = Muted;
@@ -574,7 +574,7 @@ internal static class PuzzleSceneInstaller
             text.font = font; text.fontSize = 19f; text.color = Ink;
             text.alignment = TextAlignmentOptions.MidlineLeft; text.raycastTarget = false;
             text.textWrappingMode = TextWrappingModes.NoWrap;
-            text.overflowMode = TextOverflowModes.Ellipsis;
+            text.overflowMode = TextOverflowModes.Truncate;
         }
         dropdown.ClearOptions();
         dropdown.AddOptions(new List<string>(labels));
